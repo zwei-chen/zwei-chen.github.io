@@ -14,6 +14,22 @@ def example(depth=30, duration=20, **settings):
 
 
 class PlannerTests(unittest.TestCase):
+    def test_course_oxygen_plot_uses_the_same_pressure_as_the_profile(self):
+        # The course specifies absolute pressure directly, independently of water density.
+        settings = dict(p.DEFAULTS)
+        air = dict(id='air', o2=21, fractions=(.79, 0), pressure=200, size=12)
+        nitrox = dict(id='ean32', o2=32, fractions=(.68, 0), pressure=200, size=12)
+        sim = p.Simulation(settings, [air, nitrox])
+        query = dict(pressures=[1, 3, 4], fractions=[.21, .32])
+        result = p.oxygen_pressures(query)
+        for gas, readings in zip([air, nitrox], result['series']):
+            for pressure, reading in zip([1, 3, 4], readings):
+                sim.record(gas, 'segment', depth=(pressure-sim.surface)/sim.metre)
+                self.assertAlmostEqual(reading, sim.points[-1]['ppo2'])
+        self.assertAlmostEqual(result['series'][1][1], .96)
+        with self.assertRaises(ValueError):
+            p.oxygen_pressures(dict(query, pressures=[-1]))
+
     def test_half_time_and_helium(self):
         start = [(0.79 * (1 - p.WATER_VAPOUR), 0)] * 16
         result = p.load_tissues(start, 4, 4, 4, (0.79, 0))

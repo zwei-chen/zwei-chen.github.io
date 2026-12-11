@@ -72,6 +72,23 @@ def surface_gf(tissues, pressure):
     return max(0, max((total-pressure)/(a+pressure/b-pressure)*100 for total,a,b in coefficients(tissues)))
 
 
+def oxygen_partial_pressure(ambient_bar, oxygen_percent):
+    return ambient_bar * oxygen_percent / 100
+
+
+def oxygen_pressures(payload):
+    """Dry-gas oxygen partial pressures in bar, returned in the original gas and pressure order."""
+    pressures, fractions = payload['pressures'], payload['fractions']
+    if not isinstance(pressures, list) or not pressures:
+        raise ValueError('请提供环境绝对压力。')
+    if not isinstance(fractions, list) or not fractions:
+        raise ValueError('请提供气体的氧气分数。')
+    pressures = [number(value, '环境绝对压力', 0, math.inf) for value in pressures]
+    percents = [100 * number(value, '氧气分数', 0, 1) for value in fractions]
+    return dict(pressures=pressures, series=[[oxygen_partial_pressure(p, percent)
+                for p in pressures] for percent in percents])
+
+
 def oxygen_rate(ppo2_bar):
     ata = ppo2_bar/1.01325
     otu = ((ata-.5)/.5)**(5/6) if ata > .5 else 0
@@ -270,7 +287,7 @@ class Simulation:
             ceilingHigh=max(0,(ceiling(tissues,self.settings['gfHigh']/100)-self.surface)/self.metre),
             gf=self.gf(depth)*100,gf99=surface_gf(tissues,ambient),
             tissueGF=[(total-ambient)/(a+ambient/b-ambient)*100 for total,a,b in coefficients(tissues)],
-            surfaceGF=surface_gf(tissues,self.surface),ppo2=ambient*gas['o2']/100,
+            surfaceGF=surface_gf(tissues,self.surface),ppo2=oxygen_partial_pressure(ambient,gas['o2']),
             ppn2=ambient*gas['fractions'][0],cns=cns if cns_known else None,
             inspiredInert=inspired_inert,inspiredInertRatio=inspired_inert/ambient,
             tissueLoading=[tissue_loading(total,ambient,a+ambient/b) for total,a,b in coefficients(tissues)],
@@ -299,7 +316,7 @@ class Simulation:
         for i in range(steps):
             target = start_depth+(depth-start_depth)*(i+1)/steps
             p0,p1 = self.pressure(self.depth),self.pressure(target)
-            po2 = (p0+p1)/2*gas['o2']/100
+            po2 = oxygen_partial_pressure((p0+p1)/2,gas['o2'])
             cns,otu = oxygen_rate(po2)
             # Add exact minute snapshots without altering the integration grid,
             # schedule, oxygen accumulation or subsequent tissue state.
@@ -316,7 +333,7 @@ class Simulation:
                             stop_elapsed=start_stop_elapsed+minute-start_time if phase=='deco' else 0)
             self.tissues = load_tissues(self.tissues,p0,p1,dt,gas['fractions'])
             self.used[gas['id']] += rmv*(p0+p1)/2*dt
-            self.max_ppo2 = max(self.max_ppo2,max(p0,p1)*gas['o2']/100)
+            self.max_ppo2 = max(self.max_ppo2,oxygen_partial_pressure(max(p0,p1),gas['o2']))
             if cns is not None: self.cns += cns*dt
             elif dt > 0: self.cns_known=False
             self.otu += otu*dt
@@ -1480,6 +1497,7 @@ def handle_json(request):
         elif action=='segments': result=segment_timings(payload)
         elif action=='ndl': result=ndl(payload)
         elif action=='point_metrics': result=point_metrics(payload)
+        elif action=='oxygen_pressures': result=oxygen_pressures(payload)
         elif action=='blend': result=blend(payload)
         elif action=='sac': result=sac(payload)
         elif action=='environment':
